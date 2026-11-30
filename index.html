@@ -107,6 +107,21 @@
       <button type="button" onclick="finishExamSession()" class="px-2.5 py-0.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-extrabold">Selesai</button>
     </div>
 
+    <!-- Himbauan / informasi penting yang muncul otomatis setelah peserta login -->
+    <div id="himbauanModal" class="hidden fixed inset-0 z-[70] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-5">
+      <div class="w-full max-w-md max-h-[85vh] bg-white rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+        <div class="btn-primary-grad text-white px-5 py-4 shrink-0">
+          <p class="text-[10px] font-bold uppercase tracking-widest opacity-80">Dari Pengawas</p>
+          <h3 class="text-base font-extrabold leading-tight">Himbauan &amp; Informasi Penting</h3>
+          <p class="text-[11px] opacity-90 mt-0.5">Harap dibaca sebelum memulai ujian.</p>
+        </div>
+        <div id="himbauanList" class="flex-1 overflow-y-auto p-4 space-y-3"></div>
+        <div class="p-4 border-t border-slate-100 shrink-0">
+          <button type="button" onclick="tutupHimbauan()" class="w-full btn-primary-grad text-white font-extrabold text-sm px-6 py-3 rounded-2xl shadow-lg">Saya Sudah Membaca</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Peringatan Jika Siswa Kembali Setelah Keluar Aplikasi di iPhone -->
     <div id="iosReturnWarningModal" class="hidden fixed inset-0 z-[75] bg-slate-950/95 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center text-white">
       <div class="w-16 h-16 rounded-3xl bg-amber-500/20 border border-amber-400/40 text-amber-300 flex items-center justify-center mb-4">
@@ -476,6 +491,65 @@
       }, 3600);
     }
 
+    // ====================================================================
+    // HIMBAUAN OTOMATIS SETELAH PESERTA LOGIN
+    // Mengambil informasi terbaru dari tabel materi_info lalu menampilkannya
+    // sebagai jendela yang harus ditutup peserta. Tampil 1x tiap login.
+    // ====================================================================
+    var himbauanSudahTampil = false;
+    var MAKS_HIMBAUAN = 5; // jumlah himbauan terbaru yang ditampilkan
+
+    async function ambilHimbauanTerbaru() {
+      var list = [];
+      if (IS_PREVIEW || !sbClient) {
+        list = (stateData.materi || []).slice();
+      } else {
+        try {
+          var q = await sbClient.from("materi_info").select("*").order("created_at", { ascending: false });
+          var urutDariServer = !q.error;
+          if (q.error) {
+            // kolom created_at mungkin tidak ada: ambil tanpa urutan lalu urutkan di sini
+            q = await sbClient.from("materi_info").select("*");
+          }
+          if (!q.error && Array.isArray(q.data)) {
+            list = q.data.slice();
+            if (!urutDariServer) {
+              list.sort(function (a, b) { return (Number(b.id) || 0) - (Number(a.id) || 0); });
+            }
+          }
+        } catch (e) {}
+      }
+      return list.filter(function (m) { return m && (m.judul || m.konten); }).slice(0, MAKS_HIMBAUAN);
+    }
+
+    async function tampilkanHimbauanLogin() {
+      if (himbauanSudahTampil || currentRole !== "peserta") return;
+      himbauanSudahTampil = true;
+      var items = await ambilHimbauanTerbaru();
+      if (!items.length || currentRole !== "peserta" || !currentUser) return;
+
+      var box = document.getElementById("himbauanList");
+      var modal = document.getElementById("himbauanModal");
+      if (!box || !modal) return;
+      box.innerHTML = items.map(function (m) {
+        var label = m.kategori
+          ? '<span class="inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-purple-100 text-purple-700 mb-1.5">' + esc(m.kategori) + "</span>"
+          : "";
+        return '<div class="rounded-2xl border border-slate-100 bg-slate-50 p-3.5">' +
+          label +
+          '<h4 class="text-sm font-extrabold text-slate-900 mb-1">' + esc(m.judul) + "</h4>" +
+          '<p class="text-xs text-slate-600 leading-relaxed" style="white-space:pre-line">' + esc(m.konten) + "</p>" +
+        "</div>";
+      }).join("");
+      box.scrollTop = 0;
+      modal.classList.remove("hidden");
+    }
+
+    function tutupHimbauan() {
+      var modal = document.getElementById("himbauanModal");
+      if (modal) modal.classList.add("hidden");
+    }
+
     function dismissIosWarningModal(force) {
       if (examLocked && force !== true) return;
       var modal = document.getElementById("iosReturnWarningModal");
@@ -651,6 +725,7 @@
         renderPesertaProfile();
         renderPesertaNav();
         refreshPesertaViews();
+        tampilkanHimbauanLogin();
       }
     }
 
@@ -1319,6 +1394,8 @@
       examActive = false;
       examLocked = false;
       strikeCount = 0;
+      himbauanSudahTampil = false;
+      tutupHimbauan();
       dismissIosWarningModal(true);
       var overlayEl = document.getElementById("portalOverlay");
       var iframeEl = document.getElementById("portalIframe");
